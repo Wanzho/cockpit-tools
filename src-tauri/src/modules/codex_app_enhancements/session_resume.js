@@ -61,26 +61,27 @@
     let thread = read.result?.thread;
     if (thread?.id !== threadId) return { status: "unavailableThread" };
 
+    if (mode !== "prepare" && (mode !== "send" || typeof settings.prompt !== "string" || !settings.prompt.trim())) {
+      return { status: "invalid" };
+    }
+    // The desktop can unload the thread after preparation. Load only the
+    // original thread once, before validating the last turn again. Never
+    // retry turn/start, including when its acknowledgment is lost.
+    if (blockedStatus(thread) === "notReady") {
+      const resumed = await request("thread/resume", { threadId, excludeTurns: true });
+      if (!resumed) return { status: "pending", stage: "resume" };
+      if (resumed.result?.thread?.id !== threadId) return { status: "unavailableThread" };
+      thread = resumed.result.thread;
+    }
+    const blocked = blockedStatus(thread);
+    if (blocked) return { status: blocked, stage: "resume" };
+
     if (mode === "prepare") {
-      if (thread.status?.type === "notLoaded") {
-        const resumed = await request("thread/resume", { threadId, excludeTurns: true });
-        if (!resumed) return { status: "pending", stage: "resume" };
-        if (resumed.result?.thread?.id !== threadId) return { status: "unavailableThread" };
-        thread = resumed.result.thread;
-      }
-      const blocked = blockedStatus(thread);
-      if (blocked) return { status: blocked, stage: "resume" };
       const anchor = await latestTurn(threadId);
       if (!anchor) return { status: "notReady", stage: "turn" };
       if ("expectedTurn" in settings && settings.expectedTurn !== anchor.turn) return { status: "changed" };
       return { status: "ready", threadId, ...anchor };
     }
-
-    if (mode !== "send" || typeof settings.prompt !== "string" || !settings.prompt.trim()) {
-      return { status: "invalid" };
-    }
-    const blocked = blockedStatus(thread);
-    if (blocked) return { status: blocked, stage: "resume" };
 
     const observed = new Set();
     let expectedTurn;

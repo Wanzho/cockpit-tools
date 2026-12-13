@@ -138,3 +138,49 @@ test('older turn-list implementations may read the last recorded turn without re
   assert.equal(captured.turn, 'last');
   assert.deepEqual(app.calls, ['thread/turns/list', 'thread/read']);
 });
+
+test('reload the same thread if it unloads between prepare and send, then verify the anchor', async () => {
+  let unloaded = false, started = false;
+  const app = desktop((method, params) => {
+    assert.equal(params.threadId, id);
+    if (method === 'thread/read') return thread(unloaded ? 'notLoaded' : 'idle');
+    if (method === 'thread/resume') {
+      assert.equal(params.excludeTurns, true);
+      unloaded = false;
+      return thread('idle');
+    }
+    if (method === 'thread/turns/list') return { data: [{ id: started ? 'two' : 'one' }] };
+    if (method === 'turn/start') {
+      started = true;
+      return { turn: { id: 'two' } };
+    }
+    throw Error(method);
+  });
+  assert.equal((await app.resume('prepare')).status, 'ready');
+  unloaded = true;
+  assert.equal((await app.resume('send')).status, 'started');
+  assert.equal((await app.resume('send')).status, 'changed');
+  assert.equal(app.calls.filter(m => m === 'thread/resume').length, 1);
+  assert.equal(app.calls.filter(m => m === 'turn/start').length, 1);
+});
+
+test('reload fails closed on changed turns, missing threads, busy state or pending approvals', async () => {
+  for (const [state, expected] of [
+    [thread('idle'), 'changed'],
+    [thread('notLoaded'), 'notReady'],
+    [thread('active'), 'busy'],
+    [thread('active', ['waitingOnApproval']), 'approval'],
+    [thread('active', ['waitingOnUserInput']), 'approval'],
+    [{ thread: { ...thread('idle').thread, id: 'other' } }, 'unavailableThread'],
+  ] as const) {
+    const app = desktop(method => {
+      if (method === 'thread/read') return thread('notLoaded');
+      if (method === 'thread/resume') return state;
+      if (method === 'thread/turns/list') return { data: [{ id: 'newer' }] };
+      throw Error(method);
+    });
+    assert.equal((await app.resume('send')).status, expected);
+    assert.equal(app.calls.filter(m => m === 'thread/resume').length, 1);
+    assert.ok(!app.calls.includes('turn/start'));
+  }
+});
