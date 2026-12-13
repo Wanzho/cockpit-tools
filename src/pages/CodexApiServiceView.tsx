@@ -1,3 +1,4 @@
+import { GatewaySummary } from '../components/codex/GatewaySummary';
 import { ResponsiveDisclosure } from '../components/ResponsiveDisclosure';
 import { CodexKeyMonthlyTokenAlert } from '../components/codex/CodexKeyMonthlyTokenAlert';
 import { CodexClaudeCodeSettings } from "../components/codex/CodexClaudeCodeSettings";
@@ -491,6 +492,18 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
           </div>
         </section>
 
+        {props.active && collection && (activeTab === "overview" || activeTab === "accounts") && (
+          <GatewaySummary
+            identity={collection.boundOauthAccountId
+              ? maskAccountText(accounts.find(a => a.id === collection.boundOauthAccountId)?.email)
+              : ""}
+            current={apiServiceIsCurrent} running={!!state?.running}
+            available={displayPoolHealth.available} total={displayPoolHealth.total}
+            cooling={cooldownCount} mask={maskAccountText} updatedAt={state?.stats.updatedAt ?? 0}
+            onLogs={() => { setOverloadAccount(null); setStatsLogTab("logs"); setActiveTab("logs"); }}
+            onTimeouts={() => openTimeoutSettings()}
+          />
+        )}
         {props.active && !memberModalOpen && collection && acpRuntimeMembers(
           collection.accountIds, collection.pausedAccountIds,
         ).map(platform => <AcpRuntimeHelp key={platform} platform={platform} />)}
@@ -1888,166 +1901,174 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
                     disabled={routingSaving || !collection}
                   />
                 </label>
-                <label>
-                  <span>
-                    {t(
-                      "codex.apiService.routing.sessionAffinityTtl",
-                      "过期时间（秒）",
-                    )}
-                  </span>
-                  <input
-                    type="number"
-                    min={60}
-                    max={86400}
-                    value={sessionAffinityTtlDraft}
-                    onChange={(event) =>
-                      setSessionAffinityTtlDraft(event.target.value)
-                    }
-                    disabled={routingSaving || !collection}
-                  />
-                </label>
+                <p className="gateway-help">{t("codex.apiService.summary.help")}</p>
+                {sessionAffinityDraft && (
+                  <label>
+                    <span>
+                      {t(
+                        "codex.apiService.routing.sessionAffinityTtl",
+                        "过期时间（秒）",
+                      )}
+                    </span>
+                    <input
+                      type="number"
+                      min={60}
+                      max={86400}
+                      value={sessionAffinityTtlDraft}
+                      onChange={(event) =>
+                        setSessionAffinityTtlDraft(event.target.value)
+                      }
+                      disabled={routingSaving || !collection}
+                    />
+                  </label>
+                )}
                 <SwitchNoticeSelect
                   value={switchNoticeModeDraft}
                   disabled={busy || routingSaving || !collection}
                   onChange={setSwitchNoticeModeDraft}
                 />
-                <CodexSessionIdentityMappingControl
-                  checked={sessionIdentityMappingEnabledDraft}
-                  disabled={busy || routingSaving || !collection}
-                  onChange={setSessionIdentityMappingEnabledDraft}
-                />
-                <label>
-                  <span>
-                    {t(
-                      "codex.apiService.routing.responsesWebsockets",
-                      "Responses WebSocket",
-                    )}
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={responsesWebsocketsEnabledDraft}
-                    onChange={(event) =>
-                      setResponsesWebsocketsEnabledDraft(event.target.checked)
-                    }
-                    disabled={busy || !collection}
-                  />
-                </label>
-                <label>
-                  <span>
-                    {t(
-                      "codex.apiService.routing.maxRetryCredentials",
-                      "重试账号数",
-                    )}
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={8}
-                    value={maxRetryCredentialsDraft}
-                    onChange={(event) =>
-                      setMaxRetryCredentialsDraft(event.target.value)
-                    }
-                    disabled={busy || !collection}
-                  />
-                </label>
-                <label>
-                  <span>
-                    {t("codex.apiService.routing.maxRetryInterval", "重试等待")}
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={30}
-                    value={maxRetryIntervalDraft}
-                    onChange={(event) =>
-                      setMaxRetryIntervalDraft(event.target.value)
-                    }
-                    disabled={busy || !collection}
-                  />
-                </label>
-                <label>
-                  <span>
-                    {t("codex.apiService.routing.disableCooling", "禁用冷却")}
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={disableCoolingDraft}
-                    onChange={(event) =>
-                      setDisableCoolingDraft(event.target.checked)
-                    }
-                    disabled={busy || !collection}
-                  />
-                </label>
-                <label>
-                  <span>
-                    {t(
-                      "codex.apiService.routing.immediateSseResponse",
-                      "SSE 立即返回 200",
-                    )}
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={immediateSseResponseDraft}
-                    onChange={(event) =>
-                      setImmediateSseResponseDraft(event.target.checked)
-                    }
-                    disabled={busy || !collection}
-                  />
-                </label>
-                <label>
-                  <span>
-                    {t(
-                      "codex.apiService.routing.maxConcurrentImageRequests",
-                      "Image requests per account",
-                    )}
-                  </span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={16}
-                    value={maxConcurrentImageRequestsDraft}
-                    onChange={(event) =>
-                      setMaxConcurrentImageRequestsDraft(event.target.value)
-                    }
-                    disabled={busy || !collection}
-                  />
-                </label>
-                <label>
-                  <span>
-                    {t(
-                      "codex.apiService.routing.maxAccountConcurrency",
-                      "Account concurrency",
-                    )}
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={64}
-                    value={maxAccountConcurrencyDraft}
-                    onChange={(event) =>
-                      setMaxAccountConcurrencyDraft(event.target.value)
-                    }
-                    disabled={busy || !collection}
-                  />
-                </label>
-                <label>
-                  <span>
-                    {t(
-                      "codex.apiService.routing.accountConcurrencyWait",
-                      "Concurrency wait (s)",
-                    )}
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={1800}
-                    value={accountConcurrencyWaitDraft}
-                    onChange={(event) =>
-                      setAccountConcurrencyWaitDraft(event.target.value)
-                    }
-                    disabled={busy || !collection}
-                  />
-                </label>
+                <details className="gateway-more">
+                  <summary>{t("codex.apiService.summary.more")}</summary>
+                  <div className="codex-api-service-config-list">
+                    <CodexSessionIdentityMappingControl
+                      checked={sessionIdentityMappingEnabledDraft}
+                      disabled={busy || routingSaving || !collection}
+                      onChange={setSessionIdentityMappingEnabledDraft}
+                    />
+                    <label>
+                      <span>
+                        {t(
+                          "codex.apiService.routing.responsesWebsockets",
+                          "Responses WebSocket",
+                        )}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={responsesWebsocketsEnabledDraft}
+                        onChange={(event) =>
+                          setResponsesWebsocketsEnabledDraft(event.target.checked)
+                        }
+                        disabled={busy || !collection}
+                      />
+                    </label>
+                    <label>
+                      <span>
+                        {t(
+                          "codex.apiService.routing.maxRetryCredentials",
+                          "重试账号数",
+                        )}
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={8}
+                        value={maxRetryCredentialsDraft}
+                        onChange={(event) =>
+                          setMaxRetryCredentialsDraft(event.target.value)
+                        }
+                        disabled={busy || !collection}
+                      />
+                    </label>
+                    <label>
+                      <span>
+                        {t("codex.apiService.routing.maxRetryInterval", "重试等待")}
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={30}
+                        value={maxRetryIntervalDraft}
+                        onChange={(event) =>
+                          setMaxRetryIntervalDraft(event.target.value)
+                        }
+                        disabled={busy || !collection}
+                      />
+                    </label>
+                    <label>
+                      <span>
+                        {t("codex.apiService.routing.disableCooling", "禁用冷却")}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={disableCoolingDraft}
+                        onChange={(event) =>
+                          setDisableCoolingDraft(event.target.checked)
+                        }
+                        disabled={busy || !collection}
+                      />
+                    </label>
+                    <label>
+                      <span>
+                        {t(
+                          "codex.apiService.routing.immediateSseResponse",
+                          "SSE 立即返回 200",
+                        )}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={immediateSseResponseDraft}
+                        onChange={(event) =>
+                          setImmediateSseResponseDraft(event.target.checked)
+                        }
+                        disabled={busy || !collection}
+                      />
+                    </label>
+                    <label>
+                      <span>
+                        {t(
+                          "codex.apiService.routing.maxConcurrentImageRequests",
+                          "Image requests per account",
+                        )}
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={16}
+                        value={maxConcurrentImageRequestsDraft}
+                        onChange={(event) =>
+                          setMaxConcurrentImageRequestsDraft(event.target.value)
+                        }
+                        disabled={busy || !collection}
+                      />
+                    </label>
+                    <label>
+                      <span>
+                        {t(
+                          "codex.apiService.routing.maxAccountConcurrency",
+                          "Account concurrency",
+                        )}
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={64}
+                        value={maxAccountConcurrencyDraft}
+                        onChange={(event) =>
+                          setMaxAccountConcurrencyDraft(event.target.value)
+                        }
+                        disabled={busy || !collection}
+                      />
+                    </label>
+                    <label>
+                      <span>
+                        {t(
+                          "codex.apiService.routing.accountConcurrencyWait",
+                          "Concurrency wait (s)",
+                        )}
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={1800}
+                        value={accountConcurrencyWaitDraft}
+                        onChange={(event) =>
+                          setAccountConcurrencyWaitDraft(event.target.value)
+                        }
+                        disabled={busy || !collection}
+                      />
+                    </label>
+                  </div>
+                </details>
               </div>
             </section>
           </div>

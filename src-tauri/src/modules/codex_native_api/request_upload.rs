@@ -21,7 +21,20 @@ use super::{connection_error::LARGE_REQUEST_BYTES, deadline::Deadline};
 pub(super) const MIN_BYTES: usize = 8 * 1024 * 1024;
 const CHUNK_BYTES: usize = 64 * 1024;
 
+// Allow one second per 2 MiB handed to the transport for large requests.
+// A second encoding of the same request shares the high-water mark.
+const MAX_SIZE_CREDIT: Duration = Duration::from_secs(90);
+
+fn size_credit(total: u64, sent: u64) -> Duration {
+    if total < LARGE_REQUEST_BYTES || sent <= CHUNK_BYTES as u64 {
+        return Duration::ZERO;
+    }
+    Duration::from_millis(sent.min(total).saturating_mul(1000) / (2 * 1024 * 1024))
+        .min(MAX_SIZE_CREDIT)
+}
+
 struct Credit {
+    size: Duration,
     used: Duration,
     limit: Duration,
     base: Instant,
@@ -31,7 +44,7 @@ struct Credit {
 impl Credit {
     fn deadline(&self) -> Instant {
         self.base
-            .checked_add(self.used)
+            .checked_add(self.used.max(self.size))
             .unwrap_or(self.hard)
             .min(self.hard)
     }
@@ -46,10 +59,17 @@ pub(super) struct Opening {
 
 impl Opening {
     pub(super) fn new(base: Instant, total: Deadline, extra: Duration) -> Self {
-        let hard = total.cap(base.checked_add(extra).unwrap_or(base));
+        // Preserve deliberately short opening policies (including fast probes).
+        let ceiling = if extra < Duration::from_secs(10) {
+            extra
+        } else {
+            extra.max(MAX_SIZE_CREDIT)
+        };
+        let hard = total.cap(base.checked_add(ceiling).unwrap_or(base));
         Self {
             base: total.cap(base),
             credit: Arc::new(Mutex::new(Credit {
+                size: Duration::ZERO,
                 used: Duration::ZERO,
                 limit: extra,
                 base: total.cap(base),
@@ -117,6 +137,7 @@ impl Opening {
         *request.body_mut() = Some(reqwest::Body::wrap(ProgressBody {
             inner: body,
             pending: Bytes::new(),
+            total: len,
             remaining: len,
             previous_poll: None,
             credit: self.credit.clone(),
@@ -199,6 +220,7 @@ fn protocol_nack(error: &reqwest::Error) -> bool {
 struct ProgressBody {
     inner: reqwest::Body,
     pending: Bytes,
+    total: u64,
     remaining: u64,
     previous_poll: Option<Instant>,
     credit: Arc<Mutex<Credit>>,
@@ -207,6 +229,8 @@ struct ProgressBody {
 impl ProgressBody {
     fn data(&mut self) -> Frame<Bytes> {
         let now = Instant::now();
+        let bytes = self.pending.split_to(self.pending.len().min(CHUNK_BYTES));
+        self.remaining = self.remaining.saturating_sub(bytes.len() as u64);
         {
             let mut credit = self.credit.lock().unwrap_or_else(|e| e.into_inner());
             // A late poll cannot revive an expired opening. Do not park the
@@ -217,11 +241,12 @@ impl ProgressBody {
                 .replace(now)
                 .filter(|_| now < credit.deadline())
             {
+                credit.size = credit
+                    .size
+                    .max(size_credit(self.total, self.total - self.remaining));
                 credit.used = credit.used.saturating_add(now - previous).min(credit.limit);
             }
         }
-        let bytes = self.pending.split_to(self.pending.len().min(CHUNK_BYTES));
-        self.remaining = self.remaining.saturating_sub(bytes.len() as u64);
         Frame::data(bytes)
     }
 }
@@ -263,6 +288,51 @@ impl HttpBody for ProgressBody {
 mod tests {
     use super::*;
     use http_body_util::BodyExt;
+
+    #[test]
+    fn bounded_size_allowance() {
+        assert_eq!(
+            size_credit(LARGE_REQUEST_BYTES - 1, LARGE_REQUEST_BYTES - 1),
+            Duration::ZERO
+        );
+        assert_eq!(
+            size_credit(LARGE_REQUEST_BYTES, CHUNK_BYTES as u64),
+            Duration::ZERO
+        );
+        assert_eq!(size_credit(94 << 20, 94 << 20), Duration::from_secs(47));
+        assert_eq!(size_credit(512 << 20, 512 << 20), MAX_SIZE_CREDIT);
+    }
+
+    #[tokio::test]
+    async fn large_body_progress_preserves_bytes_and_deadlines() {
+        let base = Instant::now() + Duration::from_secs(10);
+        let len = 94usize << 20;
+        let original = Bytes::from(vec![7; len]);
+        for (start, cap, expected) in [(base, 60, 47), (base, 12, 12), (Instant::now(), 60, 0)] {
+            let opening = Opening::new(
+                start,
+                (start + Duration::from_secs(cap)).into(),
+                Duration::from_secs(10),
+            );
+            for _ in 0..2 {
+                let mut request = reqwest::Request::new(
+                    reqwest::Method::POST,
+                    "http://127.0.0.1/".parse().unwrap(),
+                );
+
+                *request.body_mut() = Some(original.clone().into());
+                let mut tracked = opening.track(request);
+                let mut offset = 0;
+                while let Some(frame) = tracked.body_mut().as_mut().unwrap().frame().await {
+                    let data = frame.unwrap().into_data().unwrap();
+                    assert_eq!(data.as_ref(), &original[offset..offset + data.len()]);
+                    offset += data.len();
+                }
+                assert_eq!(offset, len);
+                assert_eq!(opening.deadline(), start + Duration::from_secs(expected));
+            }
+        }
+    }
 
     #[tokio::test]
     async fn third_party_fixed_length_upload_earns_opening_credit() {

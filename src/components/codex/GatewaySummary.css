@@ -1,0 +1,41 @@
+.gateway-summary {
+  container-type: inline-size;
+  border: 1px solid var(--codex-api-border, var(--border));
+  border-radius: 16px;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  font-size: 13px;
+  line-height: 1.55;
+  flex: none;
+}
+.gateway-columns { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); padding: 16px 0; }
+.gateway-columns > div { padding: 0 18px; overflow-wrap: anywhere; }
+.gateway-columns > div + div { border-inline-start: 1px solid var(--border); }
+.gateway-columns span, .gateway-summary p, .gateway-summary button {
+  display: flex; align-items: center; gap: 7px;
+}
+.gateway-columns span, .gateway-columns small { color: var(--text-secondary); font-size: 13px; }
+.gateway-summary svg { width: 16px; height: 16px; flex: none; }
+.gateway-columns span svg, .gateway-summary button { color: var(--primary); }
+.gateway-columns strong { display: block; margin: 5px 0; font-size: 16px; }
+.gateway-summary button {
+  display: inline-flex; cursor: pointer; border: none; padding: 0; font: inherit;
+  background: transparent; gap: 3px; vertical-align: baseline;
+}
+.gateway-summary button:hover { text-decoration: underline; }
+.gateway-summary p, .gateway-error {
+  color: color-mix(in srgb, var(--text-primary) 45%, #dc8300);
+}
+.gateway-summary p { margin: 0; padding: 9px 18px; background: #eb9c1512; }
+.gateway-summary details { padding: 10px 18px; border-top: 1px solid var(--border); }
+.gateway-summary summary, .gateway-more > summary { cursor: pointer; font-weight: 600; }
+.gateway-reason { display: flex; gap: 12px; margin: 9px 0; color: var(--text-secondary); }
+.gateway-reason b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.gateway-more { border-top: 1px solid var(--border); padding-top: 12px; }
+.gateway-more[open] > summary { margin-bottom: 12px; }
+.gateway-help { font-size: 13px; color: var(--text-secondary); line-height: 1.55; margin: 0; }
+@container (max-width: 760px) {
+  .gateway-columns { grid-template-columns: minmax(0,1fr); padding: 0 16px; }
+  .gateway-columns > div { padding: 12px 0; }
+  .gateway-columns > div + div { border-inline-start: none; border-top: 1px solid var(--border); }
+}
