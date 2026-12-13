@@ -1368,7 +1368,13 @@ impl IdentityStore {
     }
 }
 
-/// Drop the oldest checkpoint prefix until both hot-cache budgets fit.
+#[cfg(test)]
+#[path = "identity_checkpoint_eviction_tests.rs"]
+mod checkpoint_eviction_tests;
+
+/// Prefer the newest checkpoint per caller/thread over redundant history.
+/// If the heads alone exceed either hard budget, evict the oldest heads too.
+/// Use insertion order to break ties because timestamps have second precision.
 fn evict_hot_cache(transaction: &Transaction<'_>) -> Result<(), ServiceError> {
     let (count, bytes): (i64, i64) = transaction
         .query_row(
@@ -1382,20 +1388,25 @@ fn evict_hot_cache(transaction: &Transaction<'_>) -> Result<(), ServiceError> {
     }
     transaction
         .execute(
-            "DELETE FROM native_rebuild_checkpoints_v1 WHERE rowid IN (
-               SELECT rowid FROM (
-                 SELECT rowid,
-                        COALESCE(SUM(bytes) OVER (
-                          ORDER BY created, rowid
-                          ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
-                        ), 0) AS prev_bytes,
-                        COUNT(*) OVER (
-                          ORDER BY created, rowid
-                          ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
-                        ) AS prev_count
+            "WITH ranked AS (
+                 SELECT rowid AS rid, created, bytes,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY caller, thread ORDER BY created DESC, rowid DESC
+                        ) = 1 AS is_head
                  FROM native_rebuild_checkpoints_v1
-               )
-               WHERE ?1 - prev_count > ?3 OR ?2 - prev_bytes > ?4
+             ), eviction AS (
+                 SELECT rid,
+                        COALESCE(SUM(bytes) OVER oldest_first, 0) AS prev_bytes,
+                        COUNT(*) OVER oldest_first AS prev_count
+                 FROM ranked
+                 WINDOW oldest_first AS (
+                     ORDER BY is_head, created, rid
+                     ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+                 )
+             )
+             DELETE FROM native_rebuild_checkpoints_v1 WHERE rowid IN (
+                 SELECT rid FROM eviction
+                 WHERE ?1 - prev_count > ?3 OR ?2 - prev_bytes > ?4
              )",
             params![count, bytes, MAX_CHECKPOINTS, MAX_CACHE_BYTES],
         )
