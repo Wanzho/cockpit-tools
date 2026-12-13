@@ -879,6 +879,32 @@ pub async fn get_codex_account(account_id: String) -> Result<Option<CodexAccount
     .map_err(|error| error.to_string())?
 }
 
+/// Display only. Never set current_account_id, adopt tokens or change the default instance.
+#[tauri::command]
+pub async fn codex_profile_display_identity() -> Result<Option<(String, Option<String>)>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let Some(identity) = codex_account::read_official_oauth_identity(&codex_account::get_codex_home()) else {
+            return Ok(None);
+        };
+        let accounts = codex_account::list_accounts_checked()?;
+        let mut matches = accounts.iter().filter(|account| {
+            !account.is_api_key_auth()
+                && !account.is_agent_identity_auth()
+                && !account.is_web_session_auth()
+                && !codex_account::is_chatgpt_plan_account(account)
+                && !identity.email.trim().is_empty()
+                && account.email.trim().eq_ignore_ascii_case(identity.email.trim())
+                && codex_account::compare_official_oauth_identity(&identity, account)
+                    == codex_account::CodexOfficialOAuthIdentityMatch::Matched
+        });
+        let id = matches.next().map(|account| account.id.clone());
+        let unique = id.filter(|_| matches.next().is_none());
+        Ok(Some((identity.email, unique)))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// 获取当前激活的 Codex 账号
 #[tauri::command]
 pub fn get_current_codex_account() -> Result<Option<CodexAccount>, String> {

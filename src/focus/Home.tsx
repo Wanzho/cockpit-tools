@@ -1,3 +1,5 @@
+import { invoke } from '@tauri-apps/api/core';
+import { getCodexAccount } from '../services/codexService';
 import { useEffect, useState } from 'react';
 import { ArrowRight, RefreshCw, Plus, Activity, UsersRound } from 'lucide-react';
 import { useAccountStore } from '../stores/useAccountStore';
@@ -16,6 +18,7 @@ export function FocusHome() {
   const target = useAntigravityRuntimeTarget();
   const agy = useAccountStore((s) => s.currentAccountsByTarget[target]);
   const mask = useApiServiceAccountMask();
+  const [nativeRow, setNativeRow] = useState<Row | null>(null);
   const [tick, reload] = useState(0);
   const [status, setStatus] = useState<{ running?: boolean; bound?: boolean; error?: boolean }>({});
   const [loading, setLoading] = useState(true);
@@ -27,10 +30,24 @@ export function FocusHome() {
       listInstances(),
       useCodexAccountStore.getState().fetchCurrentAccount({ throwOnError: true }),
       useAccountStore.getState().fetchCurrentAccount(target, { fresh: true }),
-    ]).then(([gateway, instances, c, a]) => {
+    ]).then(async ([gateway, instances, c, a]) => {
       if (stale) return;
       const profile =
         instances.status === 'fulfilled' ? instances.value.find((i) => i.isDefault) : undefined;
+      let native: Row | null = null;
+      if (profile?.bindAccountId !== CODEX_API_SERVICE_BIND_ID && !useCodexAccountStore.getState().currentAccount) {
+        const identity = await invoke<[string, string | null] | null>('codex_profile_display_identity').catch(() => null);
+        if (identity) {
+          const [email, id] = identity;
+          const match = id ? await getCodexAccount(id).catch(() => null) : null;
+          native = match ? codexRow(match, id, mask) : {
+            id: '', name: email ? mask(email) : 'ChatGPT', plan: '', current: true, metrics: [],
+            warning: '已检测到本机登录，未能唯一匹配保存的账号。',
+          };
+        }
+      }
+      if (stale) return;
+      setNativeRow(native);
       setStatus({
         running: gateway.status === 'fulfilled' ? gateway.value.running : undefined,
         bound: profile ? profile.bindAccountId === CODEX_API_SERVICE_BIND_ID : undefined,
@@ -41,10 +58,10 @@ export function FocusHome() {
     return () => {
       stale = true;
     };
-  }, [target, tick]);
+  }, [target, tick, mask]);
   return (
     <HomePanel
-      codex={codex && codexRow(codex, codex.id, mask)}
+      codex={codex ? codexRow(codex, codex.id, mask) : nativeRow}
       agy={agy && agyRow(agy, agy.id, mask)}
       title={ANTIGRAVITY_CLIENT_LABELS[target]}
       {...status}
@@ -86,7 +103,7 @@ export function HomePanel({
           <em>{row?.plan}</em>
         </header>
         <small>{isCodex && bound ? '默认实例使用网关 · 下方为登录信息' : '当前登录'}</small>
-        <strong>{row?.name || (loading ? '正在读取…' : '未识别到登录账号')}</strong>
+        <strong>{row?.name || (loading ? '正在读取…' : isCodex ? '未能确认本机登录状态' : '未识别到登录账号')}</strong>
         {row?.warning && <small className="fc-warning">{row.warning}</small>}
         {row && <Meters metrics={row.metrics} />}
         <footer>
