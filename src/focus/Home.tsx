@@ -1,3 +1,5 @@
+import { isStandardCodexOAuthAccount } from '../types/codex';
+import { ModeSwitch } from './ModeSwitch';
 import { invoke } from '@tauri-apps/api/core';
 import { getCodexAccount } from '../services/codexService';
 import { useEffect, useState } from 'react';
@@ -35,15 +37,26 @@ export function FocusHome() {
       const profile =
         instances.status === 'fulfilled' ? instances.value.find((i) => i.isDefault) : undefined;
       let native: Row | null = null;
-      if (profile?.bindAccountId !== CODEX_API_SERVICE_BIND_ID && !useCodexAccountStore.getState().currentAccount) {
-        const identity = await invoke<[string, string | null] | null>('codex_profile_display_identity').catch(() => null);
+      if (
+        profile?.bindAccountId !== CODEX_API_SERVICE_BIND_ID &&
+        !useCodexAccountStore.getState().currentAccount
+      ) {
+        const identity = await invoke<[string, string | null] | null>(
+          'codex_profile_display_identity',
+        ).catch(() => null);
         if (identity) {
           const [email, id] = identity;
           const match = id ? await getCodexAccount(id).catch(() => null) : null;
-          native = match ? codexRow(match, id, mask) : {
-            id: '', name: email ? mask(email) : 'ChatGPT', plan: '', current: true, metrics: [],
-            warning: '已检测到本机登录，未能唯一匹配保存的账号。',
-          };
+          native = match
+            ? codexRow(match, id, mask)
+            : {
+                id: '',
+                name: email ? mask(email) : 'ChatGPT',
+                plan: '',
+                current: true,
+                metrics: [],
+                warning: '已检测到本机登录，未能唯一匹配保存的账号。',
+              };
         }
       }
       if (stale) return;
@@ -61,6 +74,7 @@ export function FocusHome() {
   }, [target, tick, mask]);
   return (
     <HomePanel
+      nativeId={nativeRow?.id || (codex && isStandardCodexOAuthAccount(codex) ? codex.id : undefined)}
       codex={codex ? codexRow(codex, codex.id, mask) : nativeRow}
       agy={agy && agyRow(agy, agy.id, mask)}
       title={ANTIGRAVITY_CLIENT_LABELS[target]}
@@ -72,6 +86,7 @@ export function FocusHome() {
 }
 
 export function HomePanel({
+  nativeId,
   codex,
   agy,
   title,
@@ -81,6 +96,7 @@ export function HomePanel({
   loading,
   refresh,
 }: {
+  nativeId?: string;
   codex?: Row | null;
   agy?: Row | null;
   title: string;
@@ -103,7 +119,9 @@ export function HomePanel({
           <em>{row?.plan}</em>
         </header>
         <small>{isCodex && bound ? '默认实例使用网关 · 下方为登录信息' : '当前登录'}</small>
-        <strong>{row?.name || (loading ? '正在读取…' : isCodex ? '未能确认本机登录状态' : '未识别到登录账号')}</strong>
+        <strong>
+          {row?.name || (loading ? '正在读取…' : isCodex ? '未能确认本机登录状态' : '未识别到登录账号')}
+        </strong>
         {row?.warning && <small className="fc-warning">{row.warning}</small>}
         {row && <Meters metrics={row.metrics} />}
         <footer>
@@ -139,16 +157,25 @@ export function HomePanel({
         <header>
           <h2>
             <Activity />
-            Codex 网关
+            Codex 连接方式
           </h2>
-          <em>{running === undefined ? '状态未知' : running ? '运行中' : '已停止'}</em>
+          <em>{running === undefined ? '网关状态未知' : running ? '网关运行中' : '网关已停止'}</em>
         </header>
+        <ModeSwitch
+          bound={bound}
+          running={running}
+          loading={loading}
+          refresh={refresh}
+          nativeId={nativeId}
+        />
         <strong>
           {bound === undefined
             ? '未确认默认实例的连接方式'
             : bound
               ? '默认实例已配置为使用网关'
-              : '默认实例未绑定此网关'}
+              : nativeId
+                ? '默认实例使用原生账号'
+                : '默认实例未绑定此网关'}
         </strong>
         <p>
           {bound
@@ -156,7 +183,7 @@ export function HomePanel({
             : '网关是本机的请求转发服务。直接登录 Codex 时无需启用。'}
         </p>
         <div className="fc-actions">
-          <button onClick={() => go('codex-api-service', 'gateway')}>启用与停用</button>
+          <button onClick={() => go('codex-api-service', 'gateway')}>管理网关服务</button>
           <button onClick={() => go('codex-api-service', 'members')}>
             <UsersRound />
             成员与优先级
