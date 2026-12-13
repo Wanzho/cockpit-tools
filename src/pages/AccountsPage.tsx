@@ -3478,6 +3478,7 @@ export function useAccountsPageController({ onNavigate }: AccountsPageProps) {
   )
 
   return {
+    focusSwitch: handleSwitch, focusBusy: !!switching,
     launchAccount: accounts.find((account) => account.id === launchAccountId),
     closeLaunchDialog: () => setLaunchAccountId(null),
     confirmLaunchSwitch,

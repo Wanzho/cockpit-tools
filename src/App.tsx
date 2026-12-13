@@ -1,3 +1,5 @@
+import { Focus, FocusNav, useMode, Recovery, type Destination } from './focus/Focus';
+import { requestCodexRequestLogsNavigation } from './utils/codexRequestLogsNavigation';
 import { CLI_PATH_LABELS, isCliPathApp, readCliLaunchPath, saveCliLaunchPath, type CliPathApp } from './utils/cliLaunchPath';
 import { AcpRuntimeHelp, checkAcpRuntime } from './components/codex/AcpRuntimeHelp';
 import { APP_PATH_LABELS, INSTANCE_START_COMMANDS, LAUNCH_ONLY_COMMANDS, isLaunchPathApp, readMissingLaunchPathApp, type LaunchPathApp } from './utils/appLaunchPath';
@@ -144,6 +146,7 @@ import {
 const FloatingCardWindow = lazy(() =>
   import('./pages/FloatingCardWindow').then(({ FloatingCardWindow }) => ({ default: FloatingCardWindow })),
 );
+const FocusHome = lazy(() => import('./focus/Home').then(m=>({default:m.FocusHome})));
 const DashboardPage = lazy(() =>
   import('./pages/DashboardPage').then((module) => ({ default: module.DashboardPage })),
 );
@@ -738,8 +741,11 @@ function MainApp() {
   const sideNavClassicFirstSyncDone = useSideNavLayoutStore((state) => state.classicFirstSyncDone);
   const markSideNavClassicFirstSyncDone = useSideNavLayoutStore((state) => state.markClassicFirstSyncDone);
   const syncSidebarEntriesFromDashboard = usePlatformLayoutStore((state) => state.syncSidebarEntriesFromDashboard);
+  const [simple,changeMode] = useMode();
+  const [intent,setIntent] = useState({target:'home' as Destination,seq:0});
   const [page, setCurrentPage] = useState<Page>(() => {
     try {
+      if (simple) return "dashboard";
       const saved = normalizeStoredActivePage(localStorage.getItem(ACTIVE_PAGE_STORAGE_KEY));
       if (saved) {
         return saved;
@@ -752,9 +758,14 @@ function MainApp() {
     const preferred = normalizeStartupPagePreference(preference);
     const antigravityTarget = resolveAntigravityStartupTarget(preference);
     if (antigravityTarget) setAntigravityRuntimeTarget(antigravityTarget);
-    if (preferred !== 'last') setCurrentPage(preferred);
+    if (!simple && preferred !== 'last') setCurrentPage(preferred);
   }, []);
   const setPage = useMainWindowNavigation(setCurrentPage, applyStartupPreference);
+  const go = (next:Page,target:Destination='accounts')=>{
+    setIntent(old=>({target,seq:old.seq+1}));
+    if(target==='logs') requestCodexRequestLogsNavigation('codex-api-service?view=logs');
+    setPage(next);
+  };
   const isCodexSuitePage = page === 'codex' || page === 'codex-api-service';
   const [codexSuiteKeepAlive, setCodexSuiteKeepAlive] = useState(isCodexSuitePage);
   const shouldMountCodexSuite = isCodexSuitePage || codexSuiteKeepAlive;
@@ -3417,8 +3428,9 @@ function MainApp() {
     || (updateRemindersEnabled && updateAction.state !== 'hidden');
 
   return (
+    <Focus.Provider value={{simple,...intent,go,full:()=>changeMode(false)}}>
     <div
-      className={`app-container${isWindowsPlatform() ? ' app-container-windows' : ''}${isLinux ? ' app-container-linux' : ''}${sideNavLayoutMode === 'classic' ? ' app-container-side-nav-classic' : ''}${sideNavLayoutMode === 'classic' && sideNavClassicCollapsed ? ' app-container-side-nav-classic-collapsed' : ''}`}
+      className={`app-container${simple?' fc-app':''}${isWindowsPlatform() ? ' app-container-windows' : ''}${isLinux ? ' app-container-linux' : ''}${sideNavLayoutMode === 'classic' ? ' app-container-side-nav-classic' : ''}${sideNavLayoutMode === 'classic' && sideNavClassicCollapsed ? ' app-container-side-nav-classic-collapsed' : ''}`}
     >
       <AppBackground />
       <ClientInitializationStatus />
@@ -3685,7 +3697,7 @@ function MainApp() {
       )}
 
       {/* 左侧悬浮导航 */}
-      <SideNav
+      {simple ? <FocusNav page={page} onLogs={()=>setLogViewerMode('expanded')}/> : <SideNav
         classicCollapsed={sideNavClassicCollapsed}
         onToggleClassicCollapsed={toggleSidebarCollapsed}
         page={page}
@@ -3700,11 +3712,12 @@ function MainApp() {
         updateRemindersEnabled={updateRemindersEnabled}
         sponsorEntryVisible={sponsorEntryVisible}
         onOpenLogViewer={() => setLogViewerMode('expanded')}
-      />
+      />}
+      {!simple && <button className="fc-return" onClick={()=>{changeMode(true);go('dashboard','home');}}>返回精简模式</button>}
 
       <AnnouncementHost onNavigate={setPage} />
 
-      {sideNavLayoutMode !== 'classic' && logViewerMode !== 'minimized' && (
+      {!simple && sideNavLayoutMode !== 'classic' && logViewerMode !== 'minimized' && (
         <button
           className="log-entry-fab"
           onClick={() => setLogViewerMode('expanded')}
@@ -3728,17 +3741,17 @@ function MainApp() {
       </Suspense>
 
       <div className="main-wrapper">
-        {topRightAdVisible && visibleTopCenterPromoAds.length > 0 ? (
+        {!simple && topRightAdVisible && visibleTopCenterPromoAds.length > 0 ? (
           <TopCenterPromoBanner ads={visibleTopCenterPromoAds} />
         ) : null}
         {/* overview 现在是合并后的账号总览页面 */}
         <Suspense fallback={suspenseFallback}>
           <VisibleBootPage when={page === 'dashboard'}>
-            <DashboardPage
+            {simple ? (intent.target==='restore'?<Recovery/>:<FocusHome/>) : <DashboardPage
               onNavigate={setPage}
               onOpenPlatformLayout={openPlatformLayoutModal}
               onEasterEggTriggerClick={handleBreakoutEntryTriggerClick}
-            />
+            />}
           </VisibleBootPage>
           <VisibleBootPage when={page === 'api-relay'}>
             <ApiKeyFunPage />
@@ -3876,6 +3889,7 @@ function MainApp() {
         </Suspense>
       </div>
     </div>
+    </Focus.Provider>
   );
 }
 

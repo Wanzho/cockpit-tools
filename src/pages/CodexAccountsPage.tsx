@@ -577,6 +577,10 @@ export function useCodexAccountsPageController() {
   } = renderController;
 
   return {
+    focusSwitch: accessController.handleSwitch,
+    focusBlock: accessController.getCodexSwitchOrLaunchBlockedReason,
+    focusRefresh: baseController.handleRefresh,
+    focusBusy: !!oauthController.switching || !!baseController.refreshing,
     accountNoteCopiedKey,
     accountNoteError,
     accountNoteErrorScrollKey,

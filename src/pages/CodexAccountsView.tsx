@@ -1,3 +1,4 @@
+import { useFocus } from '../focus/Focus';
 import { codexServiceModelScope } from "../utils/codexModelRoutingValue";
 import { openProxyManagement } from '../utils/proxyManagementNavigation';
 import { CodexDeviceRestrictions } from "../components/codex/CodexDeviceRestrictions";
@@ -136,6 +137,13 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
     wakeupPresetManagerSignal,
   } = props;
   const serviceModelScope = useMemo(() => codexServiceModelScope(localAccessCollection), [localAccessCollection]);
+  const focus=useFocus();
+  useEffect(()=>{
+    if (!focus.simple || !props.active || !focus.seq) return;
+    if (focus.target==='resume') setActiveTab('instances');
+    else if (focus.target==='sessions'||focus.target==='instances') setActiveTab(focus.target);
+    else if (['accounts','trash','add'].includes(focus.target)) setActiveTab('overview');
+  },[focus.seq,focus.target,focus.simple,props.active,setActiveTab]);
   const [sessionUsageRequested, setSessionUsageRequested] = useState(false);
   useEffect(() => {
     if (activeTab !== "sessions") setSessionUsageRequested(false);
@@ -220,13 +228,13 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
     <div
       className={`codex-accounts-page codex-accounts-page--${overviewLayoutMode}`}
     >
-      <CodexOverviewTabsHeader
+      {(!focus.simple || activeTab!=="overview") && <CodexOverviewTabsHeader
         pageRegistry={pageRegistry}
         active={activeTab}
         onTabChange={(tab) => tab === 'proxy' ? openProxyManagement({ section: 'accounts', platform: 'codex' }) : setActiveTab(tab)}
         tabs={topLayout.order}
         tabPlacement={topLayout.placement}
-      />
+      />}
 
       {activeTab === "overview" && <CodexDeviceRestrictions accounts={accounts} maskAccountText={maskAccountText} />}
 

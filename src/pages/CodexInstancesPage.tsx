@@ -1,3 +1,4 @@
+import { useFocus } from '../focus/Focus';
 import type { CodexServiceModelScope } from "../utils/codexModelRoutingValue";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Play, RefreshCw, Settings, X } from "lucide-react";
@@ -136,6 +137,14 @@ export function CodexInstancesContent({
   );
   const [syncingAllRecords, setSyncingAllRecords] = useState(false);
   const [showResumeSettings, setShowResumeSettings] = useState(false);
+  const focus = useFocus();
+  const resumeSeq = useRef(0);
+  useEffect(() => {
+    if (focus.simple && focus.target === 'resume' && instanceStore.instances.length && focus.seq !== resumeSeq.current) {
+      resumeSeq.current = focus.seq;
+      setShowResumeSettings(true);
+    }
+  }, [focus.simple, focus.target, focus.seq, instanceStore.instances.length]);
   const [autoSyncUpdating, setAutoSyncUpdating] = useState(false);
   const [showSyncSettingsModal, setShowSyncSettingsModal] = useState(false);
   const [syncRecordsMessage, setSyncRecordsMessage] = useState<{
@@ -626,12 +635,12 @@ export function CodexInstancesContent({
 
   const syncAllRecordsSettingsButton = (
     <div className="codex-sync-records-actions">
-      <button type="button" className="btn btn-secondary icon-only"
+      <button type="button" className={focus.simple ? "btn btn-secondary" : "btn btn-secondary icon-only"}
         disabled={!instanceStore.instances.length}
         onClick={() => setShowResumeSettings(true)}
         title={t("codex.instances.sessionResume.title")}
         aria-label={t("codex.instances.sessionResume.title")}>
-        <Play size={16} />
+        <Play size={16} />{focus.simple && "会话续跑"}
       </button>
       <button
         type="button"

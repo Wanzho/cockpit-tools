@@ -1,3 +1,5 @@
+import { AccountList, useFocus } from '../focus/Focus';
+import { codexRow } from '../focus/rows';
 import { CodexAcpPoolQuota } from "../components/codex/CodexAcpPoolQuota";
 import { AccountOverviewToolbar } from '../components/AccountOverviewToolbar';
 import { ResponsiveDisclosure } from '../components/ResponsiveDisclosure';
@@ -390,7 +392,13 @@ export function CodexAccountsOverviewPanel(
   }, [quickSwitchAccountId]);
   const resetCreditDialogRef = useRef<HTMLDivElement>(null);
   useModalFocusTrap(resetCreditDialogRef, Boolean(resetCreditConfirmAccount));
+  const focus=useFocus();
   const [recycleBinOpen, setRecycleBinOpen] = useState(false);
+  useEffect(()=>{
+    if(!focus.simple || !props.active || !focus.seq) return;
+    if(focus.target==='trash') setRecycleBinOpen(true);
+    if(focus.target==='add') openCodexAddModal("oauth");
+  },[focus.seq,focus.simple,props.active,focus.target]);
   const recycleBinButton = <AccountRecycleBinButton onOpen={() => setRecycleBinOpen(true)} />;
   useEffect(() => {
     const reload = () => { void reloadCodexGroups(); };
@@ -419,6 +427,13 @@ export function CodexAccountsOverviewPanel(
             </div>
           )}
 
+          {focus.simple ? <AccountList codex title="Codex" add={()=>openCodexAddModal("oauth")}
+            rows={overviewAccounts.map(a=>{
+              const row=codexRow(a,overviewCurrentAccountId,maskAccountText);
+              return {...row,blocked:row.blocked||props.focusBlock(a)||undefined};
+            })}
+            trash={()=>setRecycleBinOpen(true)} refresh={props.focusRefresh}
+            activate={props.focusSwitch} busy={props.focusBusy||refreshingAll}/> : <>
           <AccountOverviewToolbar>
             <div className="toolbar-left">
               <div className="search-box">
@@ -1167,7 +1182,7 @@ export function CodexAccountsOverviewPanel(
             onNextPage={pagination.goToNextPage}
           />
 
-          {<CodexAddAccountDialog {...props} />}
+</>}          {<CodexAddAccountDialog {...props} />}
 
 
           {quickSwitchAccountId && createPortal(

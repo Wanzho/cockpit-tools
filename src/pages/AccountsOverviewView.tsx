@@ -1,3 +1,6 @@
+import { AccountList, useFocus } from '../focus/Focus';
+import { agyRow } from '../focus/rows';
+import { useEffect } from 'react';
 import { ExternalAuthorizationAction } from '../components/authorization/ExternalAuthorizationAction';
 import { AccountOverviewToolbar } from '../components/AccountOverviewToolbar';
 import { ResponsiveDisclosure } from '../components/ResponsiveDisclosure';
@@ -232,6 +235,12 @@ export function AccountsOverviewView(props: AccountsOverviewViewProps) {
     wakeupRunning,
   } = props;
   const [recycleBinOpen, setRecycleBinOpen] = useState(false);
+  const focus=useFocus();
+  useEffect(()=>{
+    if(!focus.simple || !focus.seq) return;
+    if(focus.target==='trash') setRecycleBinOpen(true);
+    if(focus.target==='add') openAddModal('oauth');
+  },[focus.seq,focus.simple,focus.target]);
   const [cliSetupModalOpen, setCliSetupModalOpen] = useState(false);
   const [copiedErrorModalKey, setCopiedErrorModalKey] = useState<string | null>(null);
   const handleCopyErrorModalText = (key: string, text: string) => {
@@ -269,6 +278,10 @@ export function AccountsOverviewView(props: AccountsOverviewViewProps) {
         />
       )}
       <main className="main-content accounts-page antigravity-overview">
+        {focus.simple ? <AccountList codex={false} title="Antigravity" add={()=>openAddModal('oauth')}
+          rows={accounts.map(a=>agyRow(a,currentAccount?.id,maskAccountText))}
+          trash={()=>setRecycleBinOpen(true)} refresh={handleRefresh}
+          activate={props.focusSwitch} busy={props.focusBusy||refreshingAll||refreshing.size>0}/> : <>
         <OverviewTabsHeader
           active="overview"
           onNavigate={onNavigate}
@@ -548,7 +561,7 @@ export function AccountsOverviewView(props: AccountsOverviewViewProps) {
           />
         )}
 
-        {message && (
+</>}        {message && (
           <div
             className={`action-message${message.tone ? ` ${message.tone}` : ''}`}
           >
@@ -574,7 +587,7 @@ export function AccountsOverviewView(props: AccountsOverviewViewProps) {
           />
         )}
 
-        {/* 内容区域 */}
+        {!focus.simple && <>        {/* 内容区域 */}
         {loading && accounts.length === 0 ? (
           <div className="empty-state">
             <div
@@ -635,7 +648,7 @@ export function AccountsOverviewView(props: AccountsOverviewViewProps) {
           onPreviousPage={pagination.goToPreviousPage}
           onNextPage={pagination.goToNextPage}
         />
-      </main>
+</>}      </main>
 
       {/* Add Account Modal */}
       {showAddModal && (
@@ -663,6 +676,7 @@ export function AccountsOverviewView(props: AccountsOverviewViewProps) {
                   </span>
                 </div>
               )}
+              {focus.simple && <p className="fc-login-help">添加 Google 账号，请选择浏览器授权。已有本地账号时可以选择导入。</p>}
               <div className="add-tabs">
                 <button
                   className={`add-tab ${addTab === 'oauth' ? 'active' : ''}`}

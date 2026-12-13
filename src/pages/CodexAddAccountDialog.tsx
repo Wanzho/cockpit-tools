@@ -1,3 +1,4 @@
+import { useFocus } from '../focus/Focus';
 import { OpenAIUsageKeyField } from "../components/codex/OpenAIUsageSettingsDialog";
 import { isOpenAIOfficialUsageUrl, OPENAI_OFFICIAL_USAGE_BASE_URL } from "../utils/openaiOfficialUsage";
 import { createPortal } from "react-dom";
@@ -145,6 +146,7 @@ export function CodexAddAccountDialog(props: CodexAccountsViewProps) {
   } = props;
   const localPlaceholderKey = resolveOllamaLocalPlaceholderKey(apiBaseUrlInput);
   const hasApiKeyInput = Boolean(apiKeyInput.trim() || localPlaceholderKey);
+  const focus=useFocus();
   const [usageApiKeyDraft, setUsageApiKeyDraft] = useState('');
 
   useEffect(() => { setUsageApiKeyDraft(''); }, [showAddModal, apiKeyInput, apiBaseUrlInput]);
@@ -254,6 +256,7 @@ export function CodexAddAccountDialog(props: CodexAccountsViewProps) {
                       <X />
                     </button>
                   </div>
+                  {focus.simple && <p className="fc-login-help">个人订阅选「浏览器登录」，在官方页面完成授权。添加账号后，可在网关中单独选择成员。</p>}
                   <div className="modal-tabs">
                     <button
                       className={`modal-tab ${addTab === "tempLogin" ? "active" : ""}`}
@@ -272,7 +275,7 @@ export function CodexAddAccountDialog(props: CodexAccountsViewProps) {
                     >
                       <Globe size={14} />
                       <span className="modal-tab-label">
-                        {t(
+                        {focus.simple ? "浏览器登录" : t(
                           "common.shared.addModal.oauth",
                           "OAuth Authorization",
                         )}

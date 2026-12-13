@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react';
+import { useFocus } from '../focus/Focus';
 import { GatewaySummary } from '../components/codex/GatewaySummary';
 import { ResponsiveDisclosure } from '../components/ResponsiveDisclosure';
 import { CodexKeyMonthlyTokenAlert } from '../components/codex/CodexKeyMonthlyTokenAlert';
@@ -331,6 +333,20 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
   };
   const displayPoolHealth = summarizeAccountPoolHealth(healthAccounts, memberIds, state, unconfirmedAccountIds);
   const busy = controllerBusy;
+  const focus=useFocus();
+  const [stopPrompt,setStopPrompt]=useState(false);
+  const handled=useRef(0);
+  useEffect(()=>{
+    if(!props.active || !focus.simple || !focus.seq || handled.current===focus.seq) return;
+    if(focus.target==='members' && !collection) return;
+    handled.current=focus.seq;
+    setStopPrompt(false);
+    if(focus.target==='members') setMemberModalOpen(true);
+    if(focus.target==='members'||focus.target==='gateway') setActiveTab('overview');
+  },[focus.seq,focus.target,focus.simple,props.active,collection,setMemberModalOpen,setActiveTab]);
+  const compact=focus.simple && activeTab==="overview";
+  const unavailable=!collection || busy || activating || sidecarRestarting || testDialogRunning || state?.preparing;
+
   const claudeCodeAliasDraft = activeTab === "models" && collection?.accountIds.length
     ? appendClaudeCodeModelAliases(modelAliasesText, modelIds)
     : modelAliasesText;
@@ -339,7 +355,7 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
   const keyRecoveryRequired = isCodexGatewayKeyRecoveryError(state?.lastError);
   return (
     <div className="codex-api-service-page">
-      <AccountPageHeader>
+      {!compact && <>      <AccountPageHeader>
         <div className="page-tabs-leading">
           <PlatformGroupSwitcher
             currentPlatformId={currentPlatformId}
@@ -370,7 +386,29 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
         </div>
       </AccountPageHeader>
 
-      <main className="codex-api-service-content">
+</>}      <main className="codex-api-service-content">
+        {compact ? <div className="fc-page fc-service">
+          <header><div><h1>Codex 网关</h1><p>网关转发请求。启用服务不会自动切换 Codex 的登录方式。</p></div>
+            <button onClick={()=>void reloadState()} disabled={!!unavailable && !!collection}>刷新状态</button></header>
+          <article className="fc-card">
+            <header><h2>{!state?'正在读取状态':state.running?'服务运行中':state.preparing?'正在启动':collection?.enabled?'已启用，暂未连接':'服务已停用'}</h2>
+              <button disabled={!!unavailable} className={collection?.enabled?'':'fc-primary'}
+                onClick={()=>collection?.enabled?setStopPrompt(true):void handleToggleEnabled()}>
+                {collection?.enabled?'停用整个网关':'启用网关'}</button></header>
+            <p>{apiServiceIsCurrent?'默认实例已绑定此网关。':'默认实例未绑定此网关。'}{collection?.accessScope==='lan'?'允许局域网连接。':''}</p>
+            {stopPrompt && collection?.enabled && <div className="fc-confirm" role="alert">
+              停用会中断所有使用此网关的请求，不会自动切回直连。
+              <button onClick={()=>setStopPrompt(false)}>取消</button>
+              <button disabled={!!unavailable} onClick={()=>{setStopPrompt(false);void handleToggleEnabled();}}>确认停用</button>
+            </div>}
+            <div className="fc-actions">
+              <button className="fc-primary" disabled={!collection||busy} onClick={()=>setMemberModalOpen(true)}>成员与优先级</button>
+              <button onClick={()=>focus.go("codex","add")}>添加 Codex 账号</button>
+              <button onClick={()=>focus.go("codex-api-service","logs")}>查看请求</button>
+              <button onClick={()=>setHealthModalOpen(true)} disabled={!collection}>检查异常</button>
+            </div>
+          </article>
+        </div> : <>
         <section className="codex-api-service-hero">
           <div className="codex-api-service-hero-main">
             <div className="codex-api-service-title-row">
@@ -492,7 +530,7 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
           </div>
         </section>
 
-        {props.active && collection && (activeTab === "overview" || activeTab === "accounts") && (
+</>}        {props.active && collection && (activeTab === "overview" || activeTab === "accounts") && (
           <GatewaySummary
             identity={collection.boundOauthAccountId
               ? maskAccountText(accounts.find(a => a.id === collection.boundOauthAccountId)?.email)
@@ -648,6 +686,27 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
           </>
         )}
 
+        {compact ? <div className="fc-page fc-service">
+          <article className="fc-card">
+            <header><h2>参与转发的账号</h2><button disabled={!collection||busy} onClick={()=>setMemberModalOpen(true)}>编辑名单</button></header>
+            <p>优先级影响新请求的选择。已绑定的对话可能仍需原账号。</p>
+            {!displayMemberAccounts.length&&<small>暂未显示成员，请检查账号名单。</small>}
+            {displayMemberAccounts.map(account=>{
+              const health=healthByAccountId.get(account.id);
+              const rule=collection?.customRoutingRules?.find(r=>r.accountId===account.id);
+              return <div className="fc-member" key={account.id}>
+                <strong>{maskAccountText(buildCodexAccountPresentation(account,t).displayName)}</strong>
+                <span>{rule?.isPreferred?'优先':rule?.isBackup?'备用':'正常'}</span>
+                <span>{collection?.pausedAccountIds?.includes(account.id)?'已暂停':health?.cooldowns.length?'冷却中':!health?'待检查':health.available?'可用':'不可用'}</span>
+              </div>;
+            })}
+          </article>
+          <div className="fc-actions">
+            <button disabled={!!unavailable} onClick={handleOpenTestDialog}>连接测试</button>
+            <button onClick={()=>openTimeoutSettings()}>超时与重试</button>
+            <button onClick={focus.full}>完整网关设置</button>
+          </div>
+        </div> : <>
         {activeTab === "overview" && (
           <div className="codex-api-service-grid two">
             <section className="codex-api-service-panel">
@@ -955,7 +1014,7 @@ export function CodexApiServiceView(props: CodexApiServiceViewProps) {
           </div>
         )}
 
-        {activeTab === "keys" && (
+</>}        {activeTab === "keys" && (
           <section className="codex-api-service-panel">
             <div className="codex-api-service-panel-head">
               <h2>{t("codex.localAccess.apiKeysTitle", "客户端 Key")}</h2>

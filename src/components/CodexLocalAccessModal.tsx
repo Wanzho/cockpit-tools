@@ -1,3 +1,4 @@
+import { useFocus } from '../focus/Focus';
 import { useRefreshSafeDraft } from "../hooks/useRefreshSafeDraft";
 import { useApiServiceKeyVisibility } from "./codex/CodexApiServiceFields";
 import { SwitchNoticeSelect } from "./codex/SwitchNoticeSelect";
@@ -2022,6 +2023,7 @@ export function CodexLocalAccessModal({
     }
   };
 
+  const focus=useFocus();
   if (!isOpen) return null;
   const isMembersMode = mode === "members";
 
@@ -2046,7 +2048,7 @@ export function CodexLocalAccessModal({
                 <Server size={18} />
                 <span>
                   {isMembersMode
-                    ? t("codex.localAccess.entryAction", "添加至 API 服务")
+                    ? focus.simple ? "成员与优先级" : t("codex.localAccess.entryAction", "添加至 API 服务")
                     : t("codex.localAccess.title", "API 服务")}
                 </span>
               </h2>
@@ -2891,9 +2893,10 @@ export function CodexLocalAccessModal({
                   <div className="codex-local-access-section-title">
                     <FolderPlus size={16} />
                     <span>
-                      {t("codex.localAccess.memberTitle", "集合成员")}
+                      {focus.simple?"参与转发":t("codex.localAccess.memberTitle", "集合成员")}
                     </span>
                   </div>
+                  {focus.simple ? <p className="fc-advice">勾选加入网关，取消勾选移出网关，账号仍保留。修改优先级会同时选中该账号。保存后生效。</p> : <>
                   <div className="codex-local-access-member-head-actions">
                     <div className="codex-local-access-session-affinity-settings">
                       <div className="codex-local-access-member-setting">
@@ -2981,7 +2984,7 @@ export function CodexLocalAccessModal({
                       </div>
                     )}
                   </div>
-                </div>
+</>}                </div>
 
                 <div className="group-account-toolbar">
                   <div className="group-account-search">
@@ -3110,7 +3113,7 @@ export function CodexLocalAccessModal({
 
                 <div className="group-account-item group-account-item-header">
                   <input
-                    ref={selectAllCheckboxRef}
+                    aria-label={t("common.selectAll", "全选")} ref={selectAllCheckboxRef}
                     type="checkbox"
                     checked={allVisibleSelected}
                     onChange={toggleSelectAllVisible}
@@ -3119,7 +3122,7 @@ export function CodexLocalAccessModal({
                       visibleEnabledAccounts.length === 0
                     }
                   />
-                  <div className="group-account-main" />
+                  <div className="group-account-main">{focus.simple && "全选筛选结果"}</div>
                 </div>
 
                 <div className="group-account-list codex-local-access-member-list">
@@ -3278,7 +3281,7 @@ export function CodexLocalAccessModal({
                                 ) : null}
                               </span>
                               <span className="codex-local-access-member-plan">
-                                {!isJoinUnsupported && (
+                                {!focus.simple && !isJoinUnsupported && (
                                   <CodexMemberImagePolicy
                                     account={account}
                                     value={imageGenerationPolicies[rowAccountId]}
@@ -3375,7 +3378,7 @@ export function CodexLocalAccessModal({
                 >
                   {saving || memberSavePending
                     ? t("common.saving")
-                    : t("codex.localAccess.modal.save", "保存集合")}
+                    : focus.simple ? "保存成员与优先级" : t("codex.localAccess.modal.save", "保存集合")}
                 </button>
               </>
             ) : (
