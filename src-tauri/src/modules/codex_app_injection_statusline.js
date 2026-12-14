@@ -365,13 +365,15 @@
       fields.push(metricField('grok', shortProductLabel(grokBadgeProduct), grokPercent, quotaOverviewLabel + ' ' + text,
         { tone: quotaTone(grokBadgePercent,'grok'), unknown: !Number.isFinite(grokBadgePercent) }));
     } else {
+      const snapshotStale = usageState.__quotaSnapshotStale === true;
+      const quotaHint = [usageLabels.aggregateHint, snapshotStale && usageLabels.providerQuotaStale].filter(Boolean).join(' · ');
+      const display = value => (snapshotStale ? '~' : '') + Math.round(value) + '%';
+      const appearance = value => ({tone: snapshotStale ? null : quotaTone(value), stale: snapshotStale});
       if (Number.isFinite(fiveHourPercent)) {
-        fields.push(metricField('five-hour', fiveHourLabel, Math.round(fiveHourPercent) + '%', usageLabels.aggregateHint,
-          { tone: quotaTone(fiveHourPercent) }));
+        fields.push(metricField('five-hour', fiveHourLabel, display(fiveHourPercent), quotaHint, appearance(fiveHourPercent)));
       }
       if (Number.isFinite(weeklyPercent)) {
-        fields.push(metricField('weekly', weeklyLabel, Math.round(weeklyPercent) + '%', usageLabels.aggregateHint,
-          { tone: quotaTone(weeklyPercent) }));
+        fields.push(metricField('weekly', weeklyLabel, display(weeklyPercent), quotaHint, appearance(weeklyPercent)));
       }
       if (!fields.length) {
         fields.push(metricField('five-hour', fiveHourLabel, missingLabel, quotaEmptyLabel, { unknown: true }));

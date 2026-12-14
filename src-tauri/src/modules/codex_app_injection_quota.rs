@@ -1,5 +1,25 @@
 // API 服务注入的手动额度刷新：跨平台目标、有限并发与单飞。
 
+// A successful local snapshot is not proof of a fresh upstream quota.
+// This indicator only covers failures and age of the injected snapshot read.
+fn quota_display_snapshot_stale(last_success: Option<Instant>, failed: bool, now: Instant) -> bool {
+    failed || last_success.is_none_or(|at| {
+        now.saturating_duration_since(at) >= QUOTA_REFRESH_INTERVAL * 2
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn injection_quota_snapshot_freshness_expires_and_recovers() {
+    let now = Instant::now();
+    assert!(quota_display_snapshot_stale(None, false, now));
+    assert!(!quota_display_snapshot_stale(Some(now), false, now));
+    assert!(quota_display_snapshot_stale(Some(now), true, now));
+    let later = now + QUOTA_REFRESH_INTERVAL * 2;
+    assert!(quota_display_snapshot_stale(Some(now), false, later));
+    assert!(!quota_display_snapshot_stale(Some(later), false, later));
+}
+
 // A refresh may finish while an older snapshot request is still in flight.
 // `fetch_due` marks that result as obsolete until the post-refresh fetch starts.
 fn finish_quota_snapshot(

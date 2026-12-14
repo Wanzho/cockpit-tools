@@ -2698,6 +2698,8 @@ async fn run_injection_loop(
     let mut last_balance_at = Instant::now() - DEEPSEEK_BALANCE_REFRESH_INTERVAL;
     let mut last_api_service_balance_at = Instant::now() - DEEPSEEK_BALANCE_REFRESH_INTERVAL;
     let mut quota = QuotaResponse::default();
+    let mut quota_snapshot_last_success: Option<Instant> = None;
+    let mut quota_snapshot_failed = false;
     let mut balance: Option<DeepSeekBalanceSnapshot> = None;
     let mut api_service_balance_lines: Vec<InjectionBalanceLine> = Vec::new();
     let mut api_service_grok_lines: Vec<InjectionGrokQuotaLine> = Vec::new();
@@ -2756,8 +2758,15 @@ async fn run_injection_loop(
             // A completed manual refresh supersedes a fetch already in flight.
             // Discard that old snapshot and keep loading until the follow-up fetch.
             let value = result.ok().flatten();
-            if value.is_none() && !quota_fetch_due {
-                logger::log_warn("[Codex App Injection] 额度快照更新失败，保留缓存");
+            // A superseded fetch must not change the freshness of the
+            // currently displayed snapshot.
+            if !quota_fetch_due {
+                quota_snapshot_failed = value.is_none();
+                if quota_snapshot_failed {
+                    logger::log_warn("[Codex App Injection] 额度快照更新失败，保留缓存");
+                } else {
+                    quota_snapshot_last_success = Some(Instant::now());
+                }
             }
             finish_quota_snapshot(
                 value,
@@ -2964,6 +2973,8 @@ async fn run_injection_loop(
         }
         if refreshed_empty_pool {
             quota = QuotaResponse::empty_pool();
+            quota_snapshot_last_success = Some(Instant::now());
+            quota_snapshot_failed = false;
         }
         if (quota_fetch_due || last_quota_at.elapsed() >= QUOTA_REFRESH_INTERVAL)
             && quota_fetch_tasks.is_empty()
@@ -3034,6 +3045,11 @@ async fn run_injection_loop(
             }
             state.insert("__acpProgress".into(), activity.snapshot());
             state.insert("__accountPool".into(), pool_poller.collect(gateway));
+            state.insert("__quotaSnapshotStale".into(), Value::Bool(
+                quota_display_snapshot_stale(
+                    quota_snapshot_last_success, quota_snapshot_failed, Instant::now(),
+                ),
+            ));
         }
         let provider_name = gateway
             .map(|value| value.provider_name.as_str())

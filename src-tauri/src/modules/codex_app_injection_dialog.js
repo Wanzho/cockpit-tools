@@ -427,8 +427,13 @@
     const gptPlans = plans.filter(plan => String(plan.plan).toUpperCase() !== 'API_KEY' || apiCount !== 0)
       .map(plan => String(plan.plan).toUpperCase() === 'API_KEY' ? {...plan,count:apiCount} : plan);
     if (apiCount > 0 && !gptPlans.some(plan => String(plan.plan).toUpperCase() === 'API_KEY')) gptPlans.push({plan:'API_KEY',count:apiCount});
-    const table = gptPlans.length ? '<table class="plan-table"><thead><tr>' + [planLabel,accountPoolLabel,fiveHourLabel,weeklyLabel].map(value => '<th scope="col">' + esc(value) + '</th>').join('') + '</tr></thead><tbody>'
-      + gptPlans.map(plan => '<tr><td>' + badge(plan.plan) + (plan.official ? '<span class="cell-muted">' + esc(officialLabel) + '</span>' : '') + '</td><td>' + number(plan.count,locale) + '</td><td>' + quotaPercentage(plan.fiveHourRemainingPercent) + '</td><td>' + quotaPercentage(plan.weeklyRemainingPercent) + '</td></tr>').join('') + '</tbody></table>' : '<p class="empty-state">' + esc(quotaEmptyLabel) + '</p>';
+    const snapshotStale = root.usageState?.__quotaSnapshotStale === true;
+    const displayGptQuota = value => snapshotStale && finite(value)
+      ? '<span class="quota-percent" title="' + esc(label('providerQuotaStale')) + '">~' + esc(percentage(value)) + '</span>'
+      : quotaPercentage(value);
+    const staleNotice = snapshotStale ? '<p class="health" role="status">' + esc(label('providerQuotaStale')) + '</p>' : '';
+    const table = staleNotice + (gptPlans.length ? '<table class="plan-table"><thead><tr>' + [planLabel,accountPoolLabel,fiveHourLabel,weeklyLabel].map(value => '<th scope="col">' + esc(value) + '</th>').join('') + '</tr></thead><tbody>'
+      + gptPlans.map(plan => '<tr><td>' + badge(plan.plan) + (plan.official ? '<span class="cell-muted">' + esc(officialLabel) + '</span>' : '') + '</td><td>' + number(plan.count,locale) + '</td><td>' + displayGptQuota(plan.fiveHourRemainingPercent) + '</td><td>' + displayGptQuota(plan.weeklyRemainingPercent) + '</td></tr>').join('') + '</tbody></table>' : '<p class="empty-state">' + esc(quotaEmptyLabel) + '</p>');
     const providers = typeof providerQuotas === 'undefined' ? [] : providerQuotas;
     const s = state(root);
     const expanded = driver => s.openPools[driver] ?? (driver === kind || (driver === 'codex' && !kind)
@@ -439,7 +444,7 @@
     const weekly = single ? single.weeklyRemainingPercent : root.weeklyPercent;
     const summary = gptOpen ? '' : (single ? badge(single.plan) : '')
       + (finite(five) || finite(weekly) ? '<span class="pool-brief" title="' + esc(label('aggregateHint')) + '">'
-        + esc(fiveHourLabel) + ' ' + quotaPercentage(five) + ' · ' + esc(weeklyLabel) + ' ' + quotaPercentage(weekly) + '</span>' : '');
+        + esc(fiveHourLabel) + ' ' + displayGptQuota(five) + ' · ' + esc(weeklyLabel) + ' ' + displayGptQuota(weekly) + '</span>' : '');
     const gpt = gptPlans.length || accountCount > 0
       ? poolHeader({driver:'codex',name:'ChatGPT',available:availableAccountCount,count:accountCount,
         abnormal:abnormalAccountCount,cooling:cooldownAccountCount}, locale, summary, table, gptOpen)
