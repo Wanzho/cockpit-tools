@@ -1253,7 +1253,18 @@ impl native_contract::Host for NativeHostBridge {
         caller: &'a native_contract::Caller,
         request: native_contract::RouteRequest,
     ) -> futures_util::future::BoxFuture<'a, Result<native_contract::Route, native_contract::ServiceError>> {
-        Box::pin(native_select_route_with_owner_wait(self, caller, request, true))
+        Box::pin(async move {
+            native_select_route_with_owner_wait(self, caller, request, true, false)
+                .await?.into_route()
+        })
+    }
+
+    fn route_for_priority_rebuild<'a>(
+        &'a self,
+        caller: &'a native_contract::Caller,
+        request: native_contract::RouteRequest,
+    ) -> futures_util::future::BoxFuture<'a, Result<native_contract::RebuildSelection, native_contract::ServiceError>> {
+        Box::pin(native_select_route_with_owner_wait(self, caller, request, true, true))
     }
 
     fn workbuddy_delegate_route<'a>(

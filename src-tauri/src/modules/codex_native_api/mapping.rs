@@ -361,8 +361,50 @@ async fn prepare_excluding_inner(
         && request.target_account_id.is_none()
         && request.capability_fallback_from.is_none()
         && local_quota_replay_is_portable(incoming, &body);
+    // A quota failover is not a permanent preference. At a new ordinary turn,
+    // permit a strict-priority return only with the same verified replay
+    // used for cross-account recovery. Never move an explicit choice, partial
+    // owner, interrupted transport, control, background or retry request.
+    let priority_rebuild = initial_selection
+        && selected_account.is_none()
+        && !compact
+        && preferred.is_none()
+        && request.target_account_id.is_none()
+        && request.capability_fallback_from.is_none()
+        && body["generate"] != false
+        && body["background"] != true
+        && rebuild_plan.as_ref().is_some_and(|plan| {
+            local_quota_references_are_clean(&plan.headers, &plan.body, true)
+                && plan.body["input"].as_array().is_some_and(|items| {
+                    super::identity::rebuild::replay_items(items)
+                        && super::identity::rebuild::paired_tools(items)
+                })
+        });
     let selected = if selected_account.is_none() && !compact && rebuild_plan.is_some() && request.preferred_account_id.is_some() {
-        super::execution::within(state, state.host.route_for_rebuild(caller, request.clone())).await
+        if priority_rebuild {
+            match super::execution::within(state, state.host.route_for_priority_rebuild(caller, request.clone())).await {
+                Ok(super::contract::RebuildSelection::Selected(route)) => Ok(route),
+                Ok(super::contract::RebuildSelection::Prefer(account)) => {
+                    // Candidate readiness may change before the actual rebuild.
+                    // Re-authorize and admit the full replay through normal routing;
+                    // a failed preflight can still use the original owner.
+                    let plan = rebuild_plan.as_ref().expect("verified priority rebuild").clone();
+                    match prepare_rebuilt_for_account(
+                        state, caller, incoming, &body, plan,
+                        request.excluded_account_ids.clone(),
+                        request.capability_fallback_from.clone(), websocket, false, Some(account),
+                    ).await {
+                        Ok(next) => return Ok(next),
+                        Err(error) => tracing::debug!(target: "codex_api", code = error.code,
+                            "Priority rebuild unavailable before dispatch; retaining continuation owner"),
+                    }
+                    super::execution::within(state, state.host.route_for_rebuild(caller, request.clone())).await
+                }
+                Err(error) => Err(error),
+            }
+        } else {
+            super::execution::within(state, state.host.route_for_rebuild(caller, request.clone())).await
+        }
     } else {
         route_skipping_local_rejections(state, caller, &mut request, allow_local_reselect, initial_selection).await
     };
@@ -1225,11 +1267,29 @@ fn prepare_rebuilt<'a>(
     caller: &'a Caller,
     original_headers: &'a HeaderMap,
     original_body: &'a Value,
+    plan: super::identity::rebuild::Plan,
+    excluded: Vec<String>,
+    capability_fallback_from: Option<String>,
+    websocket: bool,
+    compact: bool,
+) -> futures_util::future::BoxFuture<'a, Result<Prepared, ServiceError>> {
+    prepare_rebuilt_for_account(
+        state, caller, original_headers, original_body, plan, excluded,
+        capability_fallback_from, websocket, compact, None,
+    )
+}
+
+fn prepare_rebuilt_for_account<'a>(
+    state: &'a AppState,
+    caller: &'a Caller,
+    original_headers: &'a HeaderMap,
+    original_body: &'a Value,
     mut plan: super::identity::rebuild::Plan,
     excluded: Vec<String>,
     capability_fallback_from: Option<String>,
     websocket: bool,
     compact: bool,
+    priority_account: Option<String>,
 ) -> futures_util::future::BoxFuture<'a, Result<Prepared, ServiceError>> {
     Box::pin(async move {
         let model = plan.body["model"].as_str().unwrap_or_default().to_owned();
@@ -1253,7 +1313,8 @@ fn prepare_rebuilt<'a>(
             session_id: context.session_id.clone(),
             thread_id: context.thread_id.clone(),
             parent_thread_id: context.parent_thread_id.clone(),
-            preferred_account_id: execution.selected_account().map(str::to_owned),
+            preferred_account_id: execution.selected_account().map(str::to_owned)
+                .or_else(|| priority_account.clone()),
             soft_preferred_account_id: None,
             target_account_id: target_account(original_headers),
             force_refresh: false,
@@ -1270,6 +1331,11 @@ fn prepare_rebuilt<'a>(
             && request.capability_fallback_from.is_none()
             && local_quota_references_are_clean(&plan.headers, &plan.body, true);
         let selected = route_skipping_local_rejections(state, caller, &mut request, allow_local_reselect, false).await?;
+        // This pin was only for the local priority admission, not a user
+        // choice. Once rebuilt, normal pre-execution recovery still applies.
+        if priority_account.is_some() && execution.selected_account().is_none() {
+            request.preferred_account_id = None;
+        }
         if selected.wire_api != super::contract::WireApi::Responses {
             return Err(ServiceError::new(
                 503,

@@ -201,6 +201,26 @@ impl Route {
     }
 }
 
+/// A verified replay can follow a strictly higher-priority subscription
+/// without weakening the original continuation's owner fence.
+pub enum RebuildSelection {
+    Selected(Route),
+    Prefer(String),
+}
+
+impl RebuildSelection {
+    pub(crate) fn into_route(self) -> Result<Route, ServiceError> {
+        match self {
+            Self::Selected(route) => Ok(route),
+            Self::Prefer(_) => Err(ServiceError::new(
+                503,
+                "unexpected_priority_rebuild",
+                "Account reselection requires a validated conversation rebuild",
+            )),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct EndpointOverride {
     pub base_url: String,
@@ -616,6 +636,17 @@ pub trait Host: Send + Sync + 'static {
         &'a self, caller: &'a Caller, request: RouteRequest,
     ) -> BoxFuture<'a, Result<Route, ServiceError>> {
         self.route(caller, request)
+    }
+    /// Opt in only for a new automatic turn with a complete, validated replay.
+    /// Other hosts retain the original continuation behavior.
+    fn route_for_priority_rebuild<'a>(
+        &'a self,
+        caller: &'a Caller,
+        request: RouteRequest,
+    ) -> BoxFuture<'a, Result<RebuildSelection, ServiceError>> {
+        Box::pin(async move {
+            self.route_for_rebuild(caller, request).await.map(RebuildSelection::Selected)
+        })
     }
     fn route<'a>(
         &'a self,

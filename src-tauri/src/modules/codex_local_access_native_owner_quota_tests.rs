@@ -941,6 +941,26 @@ impl native_contract::Host for OwnerQuotaHttpHost {
         Box::pin(self.select(caller, request, true))
     }
 
+    fn route_for_priority_rebuild<'a>(
+        &'a self,
+        caller: &'a native_contract::Caller,
+        request: native_contract::RouteRequest,
+    ) -> futures_util::future::BoxFuture<'a, Result<native_contract::RebuildSelection, native_contract::ServiceError>> {
+        Box::pin(async move {
+            self.selections.lock().unwrap().push((true, request.clone()));
+            let bridge = self.bridge.lock().await;
+            let result = native_contract::Host::route_for_priority_rebuild(&*bridge, caller, request).await?;
+            Ok(match result {
+                native_contract::RebuildSelection::Selected(mut route) => {
+                    route.base_url = format!("{}/{}", self.upstream, route.account_id);
+                    route.client = reqwest::Client::builder().no_proxy().build().unwrap();
+                    native_contract::RebuildSelection::Selected(route)
+                }
+                candidate => candidate,
+            })
+        })
+    }
+
     fn models<'a>(
         &'a self,
         caller: &'a native_contract::Caller,
@@ -1404,6 +1424,92 @@ async fn owner_quota_http_compact_retains_verified_binding_recovery() {
 
 #[path = "codex_local_access_session_affinity_tests.rs"]
 mod native_session_affinity_tests;
+
+#[tokio::test]
+async fn automatic_priority_failback_rebuilds_only_safe_unpinned_turns() {
+    use CodexLocalAccessRoutingStrategy as Strategy;
+    for (strategy, affinity, rebuild_enabled, manual, expected) in [
+        (Strategy::Custom, false, true, false, "pool-a"),
+        (Strategy::PlanLowFirst, false, true, false, "pool-a"),
+        (Strategy::Custom, true, true, false, "pool-b"),
+        (Strategy::Custom, false, false, false, "pool-b"),
+        (Strategy::Custom, false, true, true, "pool-b"),
+    ] {
+        let (root, mut bridge, request) = fixture(None);
+        set_owner_usable(&mut bridge);
+        let mut backup = bridge.account_overrides["pool-a"].clone();
+        backup.id = "pool-b".into();
+        backup.email = "backup@example.invalid".into();
+        backup.plan_type = Some("pro".into());
+        backup.quota.as_mut().unwrap().hourly_percentage = 100;
+        bridge.account_overrides.insert(backup.id.clone(), backup);
+        let config = bridge.collection_override.as_mut().unwrap();
+        config.session_affinity = affinity;
+        config.routing_strategy = strategy;
+        if strategy == Strategy::Custom {
+            config.custom_routing_rules = serde_json::from_value(json!([
+                {"accountId":"pool-a","priority":10,"weight":1},
+                {"accountId":"pool-b","priority":0,"weight":1}
+            ])).unwrap();
+        }
+        let mut gateway = start_owner_quota_http(root.path(), bridge).await;
+        let thread = uuid::Uuid::new_v4().to_string();
+        let send = |input: Value| {
+            gateway.client.post(format!("http://{}/v1/responses", gateway.service.addr))
+                .bearer_auth("fixture-primary-key")
+                .header("session-id", &thread)
+                .header("thread-id", &thread)
+                .json(&json!({"model":request.model,"stream":false,"input":input}))
+                .send()
+        };
+        let message = |text: &str| json!({"type":"message","role":"user","content":[{"type":"input_text","text":text}]});
+        let mut transcript = vec![message("first turn on preferred account")];
+        let first = send(json!(transcript)).await.unwrap();
+        let status = first.status();
+        let first: Value = first.json().await.unwrap();
+        assert_eq!(status, 200, "{first}");
+        assert_eq!(gateway.calls.lock().unwrap()[0].0, "pool-a");
+        transcript.extend(first["output"].as_array().unwrap().iter().cloned());
+        transcript.push(message("next turn while preferred quota is exhausted"));
+        {
+            let mut bridge = gateway.host.bridge.lock().await;
+            let quota = bridge.account_overrides.get_mut("pool-a").unwrap().quota.as_mut().unwrap();
+            quota.hourly_percentage = 0;
+            quota.hourly_reset_time = Some(chrono::Utc::now().timestamp() + 3600);
+        }
+        let second = send(json!(transcript)).await.unwrap();
+        let status = second.status();
+        let second: Value = second.json().await.unwrap();
+        assert_eq!(status, 200, "{second}");
+        assert_eq!(gateway.calls.lock().unwrap()[1].0, "pool-b");
+        transcript.extend(second["output"].as_array().unwrap().iter().cloned());
+        transcript.push(message("continue existing thread after quota recovers"));
+        {
+            let mut bridge = gateway.host.bridge.lock().await;
+            let quota = bridge.account_overrides.get_mut("pool-a").unwrap().quota.as_mut().unwrap();
+            quota.hourly_percentage = 100;
+            quota.hourly_reset_time = None;
+        }
+        gateway.host.rebuild_enabled.store(rebuild_enabled, Ordering::Release);
+        if manual {
+            let mut db = Connection::open(root.path().join("http-identity.sqlite")).unwrap();
+            native_api::identity::thread_choice::set(&mut db, NATIVE_PRIMARY_CALLER, &thread, 0, Some("pool-b"))
+                .unwrap().unwrap();
+        }
+        let third = send(json!(transcript)).await.unwrap();
+        let status = third.status();
+        let third: Value = third.json().await.unwrap();
+        assert_eq!(status, 200, "{third}");
+        gateway.service.shutdown(Duration::from_secs(3)).await.unwrap();
+        let calls = gateway.calls.lock().unwrap();
+        assert_eq!(calls.len(), 3, "no duplicate inference during failback");
+        assert_eq!(calls[2].0, expected, "strategy={strategy:?}, affinity={affinity}, rebuild={rebuild_enabled}, manual={manual}");
+        if expected == "pool-a" {
+            assert!(calls[2].1["previous_response_id"].is_null());
+            assert_eq!(calls[2].1["input"], json!(transcript));
+        }
+    }
+}
 
 #[tokio::test]
 async fn conversation_choice_overrides_affinity_only_for_its_thread_and_rebuilds_history() {

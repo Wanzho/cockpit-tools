@@ -1034,12 +1034,49 @@ fn native_route_cooldown_waits(
     native_cooldown_waits(states, &account.id, model, disable_cooling, now)
 }
 
+// Compare stable priority, not quota percentages or rotating tie-breakers.
+// This prevents ordinary equal-priority accounts from bouncing between turns.
+fn native_priority_rebuild_candidate(
+    accounts: &[CodexAccount],
+    collection: &CodexLocalAccessCollection,
+    key: Option<&CodexLocalAccessApiKey>,
+    owner: &str,
+) -> Option<String> {
+    use CodexLocalAccessRoutingStrategy as Strategy;
+    if collection.session_affinity
+        || matches!(collection.routing_strategy, Strategy::Random | Strategy::SingleAccount)
+    {
+        return None;
+    }
+    let subscription = |account: &CodexAccount| {
+        native_is_chatgpt_plan_account(account)
+            || (!account.is_api_key_auth()
+                && !account.is_web_session_auth()
+                && !account.is_agent_identity_auth())
+    };
+    let owner = accounts.iter().find(|account| account.id == owner && subscription(account))?;
+    let now = chrono::Utc::now().timestamp();
+    let stable_rank = |account: &CodexAccount| {
+        let rank = native_account_rank(account, collection, key, now);
+        let order = match collection.routing_strategy {
+            Strategy::Custom | Strategy::PlanLowFirst | Strategy::PlanHighFirst => rank.2.0,
+            _ => 0,
+        };
+        (rank.0, rank.1, order)
+    };
+    let owner_rank = stable_rank(owner);
+    accounts.iter()
+        .filter(|account| subscription(account) && stable_rank(account) < owner_rank)
+        .min_by_key(|account| stable_rank(account))
+        .map(|account| account.id.clone())
+}
+
 async fn native_select_route(
     host: &NativeHostBridge,
     caller: &native_contract::Caller,
     request: native_contract::RouteRequest,
 ) -> Result<native_contract::Route, native_contract::ServiceError> {
-    native_select_route_with_owner_wait(host, caller, request, false).await
+    native_select_route_with_owner_wait(host, caller, request, false, false).await?.into_route()
 }
 
 async fn native_select_route_with_owner_wait(
@@ -1047,11 +1084,12 @@ async fn native_select_route_with_owner_wait(
     caller: &native_contract::Caller,
     request: native_contract::RouteRequest,
     rebuild_available: bool,
-) -> Result<native_contract::Route, native_contract::ServiceError> {
+    allow_priority_rebuild: bool,
+) -> Result<native_contract::RebuildSelection, native_contract::ServiceError> {
     // Route preparation contains credential, proxy and installation futures.
     // Keep its state on the heap when nested inside an HTTP cooldown retry;
     // otherwise repeated polling/moves approach the default thread stack limit.
-    let first = Box::pin(native_select_route_once(host, caller, request.clone(), rebuild_available)).await;
+    let first = Box::pin(native_select_route_once(host, caller, request.clone(), rebuild_available, allow_priority_rebuild)).await;
     let Err(error) = &first else {
         return first;
     };
@@ -1063,7 +1101,7 @@ async fn native_select_route_with_owner_wait(
             "no_available_account" | "account_cooling" | "usage_limit_reached"
         ) {
             tokio::time::sleep(wait).await;
-            return Box::pin(native_select_route_once(host, caller, request, rebuild_available)).await;
+            return Box::pin(native_select_route_once(host, caller, request, rebuild_available, allow_priority_rebuild)).await;
         }
     }
     first
@@ -1074,7 +1112,8 @@ async fn native_select_route_once(
     caller: &native_contract::Caller,
     mut request: native_contract::RouteRequest,
     rebuild_available: bool,
-) -> Result<native_contract::Route, native_contract::ServiceError> {
+    allow_priority_rebuild: bool,
+) -> Result<native_contract::RebuildSelection, native_contract::ServiceError> {
     let mut collection = host.collection().await?;
     if caller.id == NATIVE_INTERNAL_CALLER {
         collection.account_quota_floors.clear();
@@ -1449,6 +1488,22 @@ async fn native_select_route_once(
                 .unwrap_or(usize::MAX)
         });
     }
+    // The caller has validated a complete rebuild plan. Suggest a destination
+    // only from already scoped, compatible, quota-ready and healthy accounts.
+    // No permit or credential is acquired here; the rebuilt request must pass
+    // the ordinary selector again with its actual full history and capabilities.
+    if allow_priority_rebuild && rebuild_available && !soft_fallback
+        && caller.id != NATIVE_INTERNAL_CALLER
+        && !plan.provider
+        && request.target_account_id.is_none()
+        && request.capability_fallback_from.is_none()
+    {
+        if let Some(candidate) = request.preferred_account_id.as_deref().and_then(|owner| {
+            native_priority_rebuild_candidate(&accounts, &collection, key, owner)
+        }) {
+            return Ok(native_contract::RebuildSelection::Prefer(candidate));
+        }
+    }
     if host.collection_override.is_some() {
         native_contract::Host::set_session_affinity_enabled(host, collection.session_affinity);
     }
@@ -1789,7 +1844,7 @@ async fn native_select_route_once(
             );
         }
     }
-    Ok(route)
+    Ok(native_contract::RebuildSelection::Selected(route))
 }
 
 // Keep genuine service/model-scope failures separate from a pool whose
